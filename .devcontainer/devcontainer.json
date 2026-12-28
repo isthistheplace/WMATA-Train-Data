@@ -1,0 +1,10 @@
+{
+  "name": "R",
+  "image": "ghcr.io/rocker-org/devcontainer/r-ver:4.4",
+  "customizations": {
+    "vscode": {
+      "extensions": ["REditorSupport.r"]
+    }
+  },
+  "postCreateCommand": "Rscript -e 'install.packages(c(\"httr2\", \"dplyr\"))'"
+}
