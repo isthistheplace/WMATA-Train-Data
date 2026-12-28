@@ -1,0 +1,37 @@
+name: Red Line notifications
+
+# GitHub often starts scheduled jobs late, so these start early and notify.R
+# waits for 8:15. The second is a backup: it queues behind the first, then exits.
+on:
+  schedule:
+    - cron: "23 6 * * 2-4"
+      timezone: "America/New_York"
+    - cron: "37 7 * * 2-4"
+      timezone: "America/New_York"
+  workflow_dispatch: # the "Run workflow" button sends one update right away
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notify-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - name: Install packages
+        run: Rscript -e 'install.packages("httr2")' -e 'library(httr2)'
+      - name: Check the logic
+        run: Rscript tests/test.R
+      - name: Send updates
+        env:
+          WMATA_API_KEY: ${{ secrets.WMATA_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: Rscript notify.R ${{ github.event_name == 'workflow_dispatch' && '--now' || '' }}

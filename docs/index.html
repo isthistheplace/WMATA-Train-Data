@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://api.wmata.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Red Line">
+<title>Red Line Live</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Red Line</h1>
+  <p id="status" role="status">Loading</p>
+  <button id="settings" type="button">Key</button>
+</header>
+<main>
+  <section id="map" aria-label="Map of Red Line trains">
+    <svg id="svg" aria-hidden="true"></svg>
+    <div class="views" role="group" aria-label="Map area">
+      <button type="button" data-view="near" aria-pressed="true">Near NoMa</button>
+      <button type="button" data-view="full" aria-pressed="false">Full line</button>
+    </div>
+  </section>
+  <section id="arrivals" aria-label="Next trains at NoMa">
+    <h2>Next at NoMa</h2>
+    <div class="row" id="east"></div>
+    <div class="row" id="west"></div>
+  </section>
+</main>
+<dialog id="dialog">
+  <form id="form" method="dialog">
+    <h2>Add your WMATA key</h2>
+    <p>It stays in this browser and is sent only to WMATA. Get a free one at <a href="https://developer.wmata.com/signup" target="_blank" rel="noopener">developer.wmata.com</a>.</p>
+    <label for="key">API key</label>
+    <input id="key" autofocus type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p id="error" role="alert"></p>
+    <button class="primary" type="submit">Save key</button>
+    <button id="demo" type="button">Show sample trains</button>
+    <button id="forget" type="button" hidden>Remove saved key</button>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
