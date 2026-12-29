@@ -5,9 +5,17 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          for p in 'TrainPositions/TrainPositions?contentType=json' 'TrainPositions/StandardRoutes?contentType=json' 'StationPrediction.svc/json/GetPrediction/B35'; do
-            echo "== $p"
-            echo "PREFLIGHT"; curl -s -o /dev/null -D - -X OPTIONS -H 'Origin: https://isthistheplace.github.io' -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: api_key' "https://api.wmata.com/$p" | grep -iE '^HTTP|access-control' || true
-            echo "GET (no key)"; curl -s -o /dev/null -D - -H 'Origin: https://isthistheplace.github.io' "https://api.wmata.com/$p" | grep -iE '^HTTP|access-control' || true
-          done
+      - env: { KEY: "${{ secrets.WMATA_API_KEY }}" }
+        run: |
+          mkdir d; cd d
+          get() { echo "== $2 $(curl -s -o /dev/null -D - -X OPTIONS -H 'Origin: https://isthistheplace.github.io' -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: api_key' "https://api.wmata.com/$2" | grep -iE '^HTTP|allow-origin|allow-headers' | tr -d '\r' | tr '\n' ' ')"
+            curl -s -H "api_key: $KEY" "https://api.wmata.com/$2" -o $1.json; wc -c $1.json; sleep 0.5; }
+          get stations Rail.svc/json/jStations
+          get lines Rail.svc/json/jLines
+          get times 'Rail.svc/json/jStationTimes?StationCode=B35'
+          get incidents Incidents.svc/json/Incidents
+          get elevators Incidents.svc/json/ElevatorIncidents
+          get arrivals StationPrediction.svc/json/GetPrediction/All
+          get positions 'TrainPositions/TrainPositions?contentType=json'
+          get routes 'TrainPositions/StandardRoutes?contentType=json'
+          echo BEGIN; tar c *.json | xz -9e | base64 -w 400; echo END
