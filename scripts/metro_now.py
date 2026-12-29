@@ -43,6 +43,15 @@ def find_station(stations, query):
     return names[0], codes
 
 
+def station_named(order, names, short):
+    """The code for a shortened name such as 'Shady Grv', or None."""
+    letters = plain(short)
+    if len(letters) < 4:
+        return None
+    pattern = ".*".join(letters)
+    return next((c for c in order if re.match(pattern, plain(names.get(c)))), None)
+
+
 def line_maps(routes):
     """For each line: station codes in order, and each track circuit's place among them."""
     maps = {}
@@ -153,8 +162,7 @@ def report(query, toward, fetch=get):
                     continue  # this line does not go to the target
                 end = r.get("DestinationCode")
                 if not end:
-                    short = plain(r.get("DestinationName"))
-                    end = next((c for c in order if short and plain(names.get(c)).startswith(short)), None)
+                    end = station_named(order, names, r.get("DestinationName"))
                 going = heading(order, here, {end})
                 if going and going != want:
                     continue
