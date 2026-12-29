@@ -1,0 +1,62 @@
+name: NY and Amtrak now
+
+# One-off lookup of live NY Subway, Metro-North or Amtrak data. The answer is printed in the run's log.
+run-name: NY and Amtrak now ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: "subway, mnr or amtrak"
+        required: true
+        type: choice
+        options: [subway, mnr, amtrak]
+      station:
+        description: "Station name or code (amtrak: blank if giving a train number)"
+        required: false
+        default: ""
+      toward:
+        description: "A station further along, or uptown/downtown/inbound/outbound (blank for both)"
+        required: false
+        default: ""
+      line:
+        description: "Subway line, to tell apart stations with the same name"
+        required: false
+        default: ""
+      train:
+        description: "Amtrak train number"
+        required: false
+        default: ""
+      request_id:
+        description: "Label used to find this run"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the feed reader
+        if: inputs.system != 'amtrak'
+        run: pip install --quiet gtfs-realtime-bindings
+      - name: Look up
+        env:
+          SYSTEM: ${{ inputs.system }}
+          STATION: ${{ inputs.station }}
+          TOWARD: ${{ inputs.toward }}
+          LINE: ${{ inputs.line }}
+          TRAIN: ${{ inputs.train }}
+        run: |
+          echo "===RESULT==="
+          if [ "$SYSTEM" != amtrak ]; then
+            python3 scripts/ny_now.py "$SYSTEM" "$STATION" "$TOWARD" "$LINE"
+          elif [ -n "$TRAIN" ]; then
+            python3 scripts/amtrak_now.py --train "$TRAIN"
+          else
+            python3 scripts/amtrak_now.py "$STATION" "$TOWARD"
+          fi
