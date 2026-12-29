@@ -1,7 +1,7 @@
 # WMATA-Train-Data
 DC Transit System API queries
 
-Tracks DC Metro Red Line trains and sends phone notifications about where they are relative to NoMa, Tuesday to Thursday from 8:15 to 9:00 am.
+Tracks DC Metro Red Line trains and tells you on Telegram where they are relative to NoMa, Tuesday to Thursday from 8:15 to 9:00 am. Each morning you get one message, which is then edited every minute.
 
 | File | What it does |
 | --- | --- |
@@ -18,7 +18,7 @@ Tracks DC Metro Red Line trains and sends phone notifications about where they a
 3. Open your new bot and tap **Start**. Bots can't message you until you do.
 4. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser, with your token in place of `<TOKEN>`. Your chat ID is the number after `"chat":{"id":`.
 5. In this repository, go to **Settings > Secrets and variables > Actions** and add `WMATA_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-6. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test. Without the Telegram secrets, the update only shows in the run's log.
+6. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test. Set the minutes above 0 to watch it update. Without the Telegram secrets, the update only shows in the run's log.
 
 ## Set up the website
 

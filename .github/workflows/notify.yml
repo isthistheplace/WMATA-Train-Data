@@ -8,7 +8,12 @@ on:
       timezone: "America/New_York"
     - cron: "37 7 * * 2-4"
       timezone: "America/New_York"
-  workflow_dispatch: # the "Run workflow" button sends one update right away
+  workflow_dispatch: # the "Run workflow" button starts right away
+    inputs:
+      minutes:
+        description: "Minutes to keep updating (0 sends one update)"
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -35,4 +40,10 @@ jobs:
           WMATA_API_KEY: ${{ secrets.WMATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: Rscript notify.R ${{ github.event_name == 'workflow_dispatch' && '--now' || '' }}
+          EVENT: ${{ github.event_name }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          if [ "$EVENT" != workflow_dispatch ]; then Rscript notify.R
+          elif [ "${MINUTES:-0}" -gt 0 ]; then Rscript notify.R "--live=$MINUTES"
+          else Rscript notify.R --now
+          fi

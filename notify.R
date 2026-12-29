@@ -1,5 +1,7 @@
 # Sends phone notifications about Red Line trains near NoMa.
+# Each run sends one Telegram message, then keeps editing it with the latest times.
 #   Rscript notify.R         wait for the commute window, then update until it ends
+#   Rscript notify.R --live=3   start now and keep updating for 3 minutes
 #   Rscript notify.R --now   print one update right away, and send it if Telegram is set up
 source("R/wmata.R")
 
@@ -7,7 +9,7 @@ source("R/wmata.R")
 DAYS <- 2:4                 # 1 is Monday, so Tuesday to Thursday
 START <- "08:15"
 END <- "09:00"
-EVERY_MINUTES <- 5
+EVERY_MINUTES <- 1           # edits are silent; only the first message alerts you
 DIRECTIONS <- c("Glenmont" = TO_GLENMONT, "Shady Grove" = TO_SHADY_GROVE)  # keep one or both
 TIME_ZONE <- "America/New_York"
 # --------------------------------------------
@@ -29,20 +31,58 @@ build_message <- function(circuits) {
     paste0("To ", name, ": ", say_arrivals(mins[[name]]),
            "\nNearest train: ", describe_train(nearest_train(trains, d)))
   }, names(DIRECTIONS), DIRECTIONS)
-  list(title = "Red Line at NoMa", body = paste(lines, collapse = "\n\n"))
+  updated <- paste("Updated", sub("^0", "", format(Sys.time(), "%I:%M %p", tz = TIME_ZONE)))
+  list(title = "Red Line at NoMa", body = paste(c(lines, updated), collapse = "\n\n"))
 }
 
-# Sends the message from your Telegram bot to your chat with it
-send_push <- function(message) {
+telegram <- function(method, ...) {
   token <- trimws(Sys.getenv("TELEGRAM_BOT_TOKEN"))
   request("https://api.telegram.org") |>
-    req_url_path(paste0("/bot", token, "/sendMessage")) |>
-    req_body_json(list(chat_id = trimws(Sys.getenv("TELEGRAM_CHAT_ID")),
-                       text = paste0(message$title, "\n\n", message$body))) |>
+    req_url_path(paste0("/bot", token, "/", method)) |>
+    req_body_json(list(chat_id = trimws(Sys.getenv("TELEGRAM_CHAT_ID")), ...)) |>
     req_error(body = function(resp) resp_body_json(resp, check_type = FALSE)$description) |>
     req_timeout(15) |>
-    req_perform()
-  invisible()
+    req_perform() |>
+    resp_body_json(check_type = FALSE)
+}
+
+# Sends a new message, or edits the one with this id. Returns the message id.
+send_push <- function(message, id = NULL) {
+  text <- paste0(message$title, "\n\n", message$body)
+  if (!is.null(id)) {
+    edited <- tryCatch({
+      telegram("editMessageText", message_id = id, text = text)
+      TRUE
+    }, error = function(e) {
+      why <- conditionMessage(e)
+      if (grepl("message is not modified", why)) return(TRUE)
+      if (grepl("message to edit not found|message can't be edited", why)) return(FALSE)
+      stop(e)
+    })
+    if (edited) return(id)
+  }
+  telegram("sendMessage", text = text)$result$message_id
+}
+
+# Sends one message and keeps it up to date until the end time
+run_updates <- function(end) {
+  circuits <- NULL
+  id <- NULL
+  while (Sys.time() < end) {
+    began <- Sys.time()
+    clock <- function() format(Sys.time(), "%H:%M", tz = TIME_ZONE)
+    tryCatch({
+      if (is.null(circuits)) circuits <- circuit_index(fetch_routes())
+      new_id <- send_push(build_message(circuits), id)
+      message(clock(), if (identical(new_id, id)) " edited" else " sent")
+      id <- new_id
+    }, error = function(e) message(clock(), " failed: ", conditionMessage(e)))
+    next_at <- began + EVERY_MINUTES * 60
+    if (next_at >= end) break
+    Sys.sleep(max(0, as.numeric(difftime(next_at, Sys.time(), units = "secs"))))
+  }
+  # A failed run makes GitHub email you
+  if (is.null(id)) stop("No update could be sent.", call. = FALSE)
 }
 
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
@@ -58,6 +98,9 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
   }
   if (!has_telegram) stop("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be set. See the README.", call. = FALSE)
 
+  live <- as.numeric(sub("^--live=", "", grep("^--live=[0-9]+$", args, value = TRUE)))
+  if (length(live)) return(run_updates(Sys.time() + min(live[1], 60) * 60))
+
   window <- commute_window(Sys.time())
   if (!window$commute_day || Sys.time() >= window$end) {
     message("Outside the commute window. Nothing to do.")
@@ -69,22 +112,7 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
     Sys.sleep(wait)
   }
 
-  circuits <- NULL
-  sent <- 0
-  while (Sys.time() < window$end) {
-    began <- Sys.time()
-    tryCatch({
-      if (is.null(circuits)) circuits <- circuit_index(fetch_routes())
-      send_push(build_message(circuits))
-      sent <- sent + 1
-      message(format(Sys.time(), "%H:%M", tz = TIME_ZONE), " sent")
-    }, error = function(e) message(format(Sys.time(), "%H:%M", tz = TIME_ZONE), " failed: ", conditionMessage(e)))
-    next_at <- began + EVERY_MINUTES * 60
-    if (next_at >= window$end) break
-    Sys.sleep(max(0, as.numeric(difftime(next_at, Sys.time(), units = "secs"))))
-  }
-  # A failed run makes GitHub email you
-  if (!sent) stop("No update could be sent this morning.", call. = FALSE)
+  run_updates(window$end)
 }
 
 if (sys.nframe() == 0) main()
