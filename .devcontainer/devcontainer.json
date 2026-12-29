@@ -6,5 +6,5 @@
       "extensions": ["REditorSupport.r"]
     }
   },
-  "postCreateCommand": "Rscript -e 'install.packages(c(\"httr2\", \"dplyr\"))'"
+  "postCreateCommand": "Rscript -e 'install.packages(c(\"httr2\", \"jsonlite\", \"dplyr\"))'"
 }

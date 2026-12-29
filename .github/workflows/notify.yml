@@ -27,7 +27,7 @@ jobs:
         with:
           use-public-rspm: true
       - name: Install packages
-        run: Rscript -e 'install.packages("httr2")' -e 'library(httr2)'
+        run: Rscript -e 'install.packages(c("httr2", "jsonlite"))' -e 'library(httr2); library(jsonlite)'
       - name: Check the logic
         run: Rscript tests/test.R
       - name: Send updates
