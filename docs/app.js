@@ -1,6 +1,6 @@
 "use strict";
 // Data: WMATA calls, and the logic that works out where trains are.
-const API = "https://api.wmata.com/";
+const API = "https://metro-live.wykingsdomaine.workers.dev/"; // see server/worker.js
 const POSITIONS_MS = 10000, ARRIVALS_MS = 20000, ALERTS_MS = 90000, STALE_MS = 45000, ROUTE_MS = 7 * 86400000;
 
 const STATIONS = new Map(Object.entries(STATION_ROWS).map(([id, [name, short, lat, lon, more]]) =>
@@ -16,18 +16,19 @@ const store = {
   json(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
 };
 const state = {
-  key: store.get("wmata-key") || "", demo: new URLSearchParams(location.search).has("demo"),
+  demo: new URLSearchParams(location.search).has("demo"),
   circuits: null, trains: [], arrivals: null, alerts: null, alertsFailed: false,
   positionsAt: 0, arrivalsAt: 0, problem: "", times: new Map(), outages: null,
 };
 const saved = store.json("favorites");
 const view = { tab: "trains", station: null, favorites: Array.isArray(saved) ? saved.filter(id => STATIONS.has(id)) : ["B35"], query: "", near: null, nearNote: "" };
+store.remove("wmata-key"); // earlier versions asked each visitor for one
 let session = 0, timers = [];
 
 class ApiError extends Error { constructor(status) { super("HTTP " + status); this.status = status; } }
 async function api(path) {
   if (state.demo) return sample(path);
-  const r = await fetch(API + path, { headers: { api_key: state.key }, cache: "no-store", signal: AbortSignal.timeout(12000) });
+  const r = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw new ApiError(r.status);
   return r.json();
 }
@@ -56,7 +57,7 @@ async function loadCircuits() {
   if (state.circuits) return;
   const saved = state.demo ? null : store.json("circuits2");
   if (saved && Date.now() - saved.at < ROUTE_MS) { state.circuits = saved.map; return; }
-  const data = await api("TrainPositions/StandardRoutes?contentType=json");
+  const data = await api("routes");
   state.circuits = indexCircuits(data.StandardRoutes || []);
   if (!state.demo) { store.remove("circuits"); store.set("circuits2", JSON.stringify({ at: Date.now(), map: state.circuits })); }
 }
@@ -135,10 +136,9 @@ const readAlerts = list => list.map(i => ({
 const SERVICE_DAY = () => new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "America/New_York" }).format(Date.now() - 3 * 3600000);
 async function loadStation(id) {
   const mine = session, s = STATIONS.get(id), day = SERVICE_DAY();
-  if (!state.key && !state.demo) return;
   const jobs = [];
   if (!state.times.has(id + day)) jobs.push((async () => {
-    const all = await Promise.all(s.codes.map(c => api("Rail.svc/json/jStationTimes?StationCode=" + c)));
+    const all = await Promise.all(s.codes.map(c => api("times/" + c)));
     const first = {}, last = {};
     for (const st of all.flatMap(d => d.StationTimes || [])) {
       for (const t of st[day]?.FirstTrains || []) first[t.DestinationStation] = t.Time;
@@ -149,7 +149,7 @@ async function loadStation(id) {
     if (mine === session) state.times.set(id + day, rows);
   })());
   if (!state.outages || Date.now() - state.outages.at > 600000) jobs.push((async () => {
-    const d = await api("Incidents.svc/json/ElevatorIncidents");
+    const d = await api("elevators");
     if (mine === session) state.outages = { at: Date.now(), list: d.ElevatorIncidents || [] };
   })());
   await Promise.allSettled(jobs);
@@ -158,34 +158,33 @@ async function loadStation(id) {
 
 // ---- Polling ----
 function explain(e) {
-  if (e.status === 401 || e.status === 403) return "WMATA rejected this key";
+  if (e.status === 503) return "The site’s server needs its WMATA key";
   if (e.status === 429) return "Too many requests, retrying";
   if (e.status) return "WMATA is having trouble";
-  return navigator.onLine === false ? "You’re offline" : "Can’t reach WMATA";
+  return navigator.onLine === false ? "You’re offline" : "Can’t reach the server";
 }
 async function run(task, mine) {
   try { await task(); if (mine === session) state.problem = ""; }
   catch (e) {
     if (mine !== session) return;
     state.problem = explain(e);
-    if (e.status === 401 || e.status === 403) { stop(); openDialog(state.problem + ". Check it and try again."); }
   }
   paint();
 }
 const loadPositions = mine => run(async () => {
   await loadCircuits();
-  const data = await api("TrainPositions/TrainPositions?contentType=json");
+  const data = await api("positions");
   if (mine !== session) return;
   state.trains = readTrains(data.TrainPositions || []); state.positionsAt = Date.now();
 }, mine);
 const loadArrivals = mine => run(async () => {
-  const data = await api("StationPrediction.svc/json/GetPrediction/All");
+  const data = await api("arrivals");
   if (mine !== session) return;
   state.arrivals = readArrivals(data.Trains || []); state.arrivalsAt = Date.now();
 }, mine);
 async function loadAlerts(mine) {
   let list = null;
-  try { list = readAlerts((await api("Incidents.svc/json/Incidents")).Incidents || []); } catch { /* shown in Alerts */ }
+  try { list = readAlerts((await api("alerts")).Incidents || []); } catch { /* shown in Alerts */ }
   if (mine !== session) return;
   state.alertsFailed = !list; if (list) state.alerts = list;
   paint();
@@ -193,18 +192,13 @@ async function loadAlerts(mine) {
 function stop() { timers.forEach(clearInterval); timers = []; session++; }
 function start() {
   stop();
-  if (document.hidden || (!state.key && !state.demo)) return;
+  if (document.hidden) return;
   const mine = session;
   loadPositions(mine); loadArrivals(mine); loadAlerts(mine);
   timers = [setInterval(() => loadPositions(mine), POSITIONS_MS), setInterval(() => loadArrivals(mine), ARRIVALS_MS),
     setInterval(() => loadAlerts(mine), ALERTS_MS), setInterval(paintStatus, 1000)];
   if (view.station) loadStation(view.station);
 }
-function reset() {
-  Object.assign(state, { trains: [], arrivals: null, alerts: null, alertsFailed: false, circuits: null, positionsAt: 0, arrivalsAt: 0, problem: "", outages: null });
-  state.times.clear();
-}
-
 // ---- Sample data, in WMATA's shape, so that it takes the same path as the real thing ----
 const PER = 12; // circuits between two stops
 const PLATFORM = { A01: ["OR SV BL", "C01"], B01: ["YL GR", "F01"], B06: ["YL GR", "E06"], D03: ["YL GR", "F03"] }; // transfer stations
@@ -222,16 +216,16 @@ function sampleTrains() {
   return list;
 }
 function sample(path) {
-  if (path.includes("StandardRoutes")) return { StandardRoutes: Object.keys(LINES).flatMap(line => [1, 2].map(track => ({ LineCode: line, TrackNum: track,
+  if (path === "routes") return { StandardRoutes: Object.keys(LINES).flatMap(line => [1, 2].map(track => ({ LineCode: line, TrackNum: track,
     TrackCircuits: Array.from({ length: (LINES[line].stops.length - 1) * PER + 1 }, (_, n) => ({ SeqNum: n, CircuitId: NUM[line] + track * 1000 + n, StationCode: n % PER ? null : LINES[line].stops[n / PER] })) }))) };
-  if (path.includes("TrainPositions/TrainPositions")) return { TrainPositions: sampleTrains() };
-  if (path.includes("GetPrediction")) return { Trains: sampleTrains().flatMap(t => LINES[t.LineCode].stops.map((id, i) => {
+  if (path === "positions") return { TrainPositions: sampleTrains() };
+  if (path === "arrivals") return { Trains: sampleTrains().flatMap(t => LINES[t.LineCode].stops.map((id, i) => {
     const away = (i * PER - t.n) * (t.DirectionNum === 1 ? 1 : -1);
     return away < 0 ? null : { Line: t.LineCode, Car: "8", LocationCode: PLATFORM[id]?.[0].includes(t.LineCode) ? PLATFORM[id][1] : id, Group: String(t.DirectionNum), DestinationCode: t.DestinationStationCode,
       DestinationName: STATIONS.get(t.DestinationStationCode).name, Min: away === 0 ? "BRD" : away < 5 ? "ARR" : String(Math.round(away / 5)) };
   }).filter(Boolean)) };
-  if (path.includes("ElevatorIncidents")) return { ElevatorIncidents: [{ UnitType: "ELEVATOR", StationCode: "B35", LocationDescription: "Sample: elevator between street and mezzanine", EstimatedReturnToService: "2030-01-01T23:59:59" }] };
-  if (path.includes("Incidents")) return { Incidents: [{ LinesAffected: "RD;", Description: "Sample alert: trains are single tracking between two stations. Expect delays.", DateUpdated: new Date().toISOString() }] };
+  if (path === "elevators") return { ElevatorIncidents: [{ UnitType: "ELEVATOR", StationCode: "B35", LocationDescription: "Sample: elevator between street and mezzanine", EstimatedReturnToService: "2030-01-01T23:59:59" }] };
+  if (path === "alerts") return { Incidents: [{ LinesAffected: "RD;", Description: "Sample alert: trains are single tracking between two stations. Expect delays.", DateUpdated: new Date().toISOString() }] };
   const id = path.slice(-3), day = { FirstTrains: [], LastTrains: [] };
   for (const l of STATIONS.get(HOME_OF.get(id)).lines) for (const e of [LINES[l].stops[0], LINES[l].stops.at(-1)]) if (e !== id) {
     day.FirstTrains.push({ Time: "05:15", DestinationStation: e }); day.LastTrains.push({ Time: "00:10", DestinationStation: e });

@@ -9,6 +9,7 @@ Tracks DC Metro Red Line trains and tells you on Telegram where they are relativ
 | `trains.R` | Prints where every Red Line train is now. |
 | `R/wmata.R` | WMATA API calls and location logic. |
 | `docs/` | The website: arrivals at every station, a live map of all six lines, alerts and favorites. |
+| `server/worker.js` | The website's server, which keeps the WMATA key private. |
 | `.github/workflows/notify.yml` | Runs `notify.R` on schedule. |
 
 ## Set up notifications
@@ -22,7 +23,7 @@ Tracks DC Metro Red Line trains and tells you on Telegram where they are relativ
 
 ## Set up the website
 
-The website is at https://isthistheplace.github.io/WMATA-Train-Data/. GitHub Pages publishes it from the `main` branch, root folder. The site asks for your WMATA key, saves it in your browser and sends it only to WMATA. Add `?demo` to the address to see sample trains.
+The website is at https://isthistheplace.github.io/WMATA-Train-Data/. GitHub Pages publishes it from the `main` branch, root folder. Visitors don't need a WMATA key: a small Cloudflare Worker, `metro-live`, adds it and answers only this website. The key is that Worker's `WMATA_API_KEY` secret, set under **Settings > Variables and Secrets** in Cloudflare. Add `?demo` to the address to see sample trains.
 
 ## Run it yourself
 

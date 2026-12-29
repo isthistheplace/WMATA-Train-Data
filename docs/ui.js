@@ -88,7 +88,7 @@ function alertsPanel() {
   const list = state.alerts;
   return [
     h("h2", {}, "Alerts"),
-    !list ? h("p", { class: "note" }, state.alertsFailed ? "Couldn’t load alerts. Trying again soon." : state.key || state.demo ? "Loading alerts" : "Add a key to see alerts.") : [
+    !list ? h("p", { class: "note" }, state.alertsFailed ? "Couldn’t load alerts. Trying again soon." : "Loading alerts") : [
       h("ul", { class: "lines" }, Object.keys(LINES).map(l => { const n = alertsFor([l]).length; return h("li", {}, badge(l), h("span", { class: "grow" }, LINES[l].name), h("span", { class: n ? "bad" : "ok" }, n ? `${n} alert${n === 1 ? "" : "s"}` : "No alerts")); })),
       list.map(a => h("article", { class: "alert" }, a.lines.length > 0 && badges(a.lines), h("p", {}, a.text), a.at && h("small", {}, "Updated " + new Date(a.at).toLocaleDateString([], { month: "short", day: "numeric" })))),
       state.alertsFailed && h("p", { class: "note" }, "Couldn’t refresh. These may be out of date.")],
@@ -109,7 +109,7 @@ function paintStatus() {
   const s = $("status"), oldest = Math.min(state.positionsAt, state.arrivalsAt), stale = oldest > 0 && Date.now() - oldest > STALE_MS;
   document.body.classList.toggle("stale", stale);
   s.classList.toggle("warn", stale || !!state.problem || state.demo);
-  const text = state.demo ? "Sample trains, not real" : state.problem ? state.problem : !state.key ? "Add a key to start" : !oldest ? "Loading"
+  const text = state.demo ? "Sample trains, not real" : state.problem ? state.problem : !oldest ? "Loading"
     : stale ? "Last updated " + new Date(oldest).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Live";
   if (s.textContent !== text) s.textContent = text;
 }
@@ -142,22 +142,8 @@ for (const l of [null, ...Object.keys(LINES)]) $("filters").append(h("button", {
   onclick: () => { filter(l); fit(l ? LINES[l].stops : [...STATIONS.keys()]); paintMap(); } }, l || "All"));
 
 // ---- Controls ----
-function openDialog(message = "") {
-  $("error").textContent = message; $("key").value = ""; $("forget").hidden = !state.key;
-  if (!$("dialog").open) $("dialog").showModal();
-}
-$("settings").addEventListener("click", () => openDialog());
-$("form").addEventListener("submit", e => {
-  e.preventDefault();
-  const value = $("key").value.trim();
-  if (!/^[\w-]{16,128}$/.test(value)) { $("error").textContent = "That doesn’t look like a WMATA key."; return; }
-  stop(); reset(); state.key = value; state.demo = false; store.set("wmata-key", value);
-  $("dialog").close(); paint(); start();
-});
-$("demo").addEventListener("click", () => { stop(); reset(); state.demo = true; $("dialog").close(); start(); });
-$("forget").addEventListener("click", () => { stop(); reset(); state.key = ""; state.demo = false; store.remove("wmata-key"); store.remove("circuits2"); paint(); openDialog("Key removed."); });
 $("search").addEventListener("input", e => { view.query = e.target.value.trim(); $("side").scrollTop = 0; paint(); });
 document.addEventListener("visibilitychange", () => { document.hidden ? stop() : (start(), holdWake()); });
 window.addEventListener("hashchange", route);
 route();
-if (state.key || state.demo) start(); else openDialog();
+start();
