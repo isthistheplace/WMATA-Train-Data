@@ -1,6 +1,6 @@
 # Sends phone notifications about Red Line trains near NoMa.
 #   Rscript notify.R         wait for the commute window, then update until it ends
-#   Rscript notify.R --now   send one update right away
+#   Rscript notify.R --now   print one update right away, and send it if NTFY_TOPIC is set
 source("R/wmata.R")
 
 # ---- Change these to suit your commute ----
@@ -43,14 +43,17 @@ send_push <- function(message, topic = Sys.getenv("NTFY_TOPIC")) {
 }
 
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
-  if (!nzchar(Sys.getenv("NTFY_TOPIC"))) stop("NTFY_TOPIC is not set. See the README.", call. = FALSE)
+  has_topic <- nzchar(Sys.getenv("NTFY_TOPIC"))
   if (!nzchar(Sys.getenv("WMATA_API_KEY"))) stop("WMATA_API_KEY is not set. See the README.", call. = FALSE)
 
   if ("--now" %in% args) {
-    send_push(build_message(circuit_index(fetch_routes())))
-    message("Sent one update.")
+    update <- build_message(circuit_index(fetch_routes()))
+    cat(update$title, "\n\n", update$body, "\n\n", sep = "")
+    if (has_topic) send_push(update)
+    message(if (has_topic) "Sent one update." else "NTFY_TOPIC is not set, so nothing was sent.")
     return(invisible())
   }
+  if (!has_topic) stop("NTFY_TOPIC is not set. See the README.", call. = FALSE)
 
   window <- commute_window(Sys.time())
   if (!window$commute_day || Sys.time() >= window$end) {

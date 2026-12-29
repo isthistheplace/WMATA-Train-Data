@@ -16,7 +16,7 @@ Tracks DC Metro Red Line trains and sends phone notifications about where they a
 1. Get a free [WMATA API key](https://developer.wmata.com/signup).
 2. Install the [ntfy](https://ntfy.sh) app and subscribe to a topic with a long, random name. Anyone who knows the name can read it.
 3. In this repository, go to **Settings > Secrets and variables > Actions** and add `WMATA_API_KEY` and `NTFY_TOPIC`.
-4. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test.
+4. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test. Without `NTFY_TOPIC`, the update only shows in the run's log.
 
 ## Set up the website
 
