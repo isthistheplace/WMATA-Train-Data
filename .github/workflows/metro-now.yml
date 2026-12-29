@@ -17,8 +17,6 @@ on:
         description: "Label used to find this run"
         required: false
         default: ""
-  push: # TEMPORARY: tests this branch before it is merged
-    branches: [claude/metro-now]
 
 permissions:
   contents: read
@@ -32,6 +30,6 @@ jobs:
       - name: Look up
         env:
           WMATA_API_KEY: ${{ secrets.WMATA_API_KEY }}
-          STATION: ${{ inputs.station || 'NoMa' }}
-          TOWARD: ${{ github.event_name == 'push' && 'Metro Center' || inputs.toward }}
+          STATION: ${{ inputs.station }}
+          TOWARD: ${{ inputs.toward }}
         run: python3 scripts/metro_now.py "$STATION" "$TOWARD"
