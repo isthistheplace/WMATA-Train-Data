@@ -22,7 +22,7 @@ Tracks DC Metro Red Line trains and tells you on Telegram where they are relativ
 
 ## Set up the website
 
-Go to **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/docs`. The site asks for your WMATA key, saves it in your browser and sends it only to WMATA. Add `?demo` to the address to see sample trains.
+The live map is at https://isthistheplace.github.io/WMATA-Train-Data/. GitHub Pages publishes it from the `main` branch, root folder. The site asks for your WMATA key, saves it in your browser and sends it only to WMATA. Add `?demo` to the address to see sample trains.
 
 ## Run it yourself
 
