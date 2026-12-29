@@ -8,33 +8,43 @@
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="Red Line">
-<title>Red Line Live</title>
+<meta name="apple-mobile-web-app-title" content="Metro Live">
+<title>Metro Live</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <header>
-  <h1>Red Line</h1>
+  <h1>Metro</h1>
   <p id="status" role="status">Loading</p>
   <button id="settings" type="button">Key</button>
 </header>
 <main>
-  <section id="map" aria-label="Map of Red Line trains">
+  <div id="side">
+    <section id="trains" aria-label="Trains">
+      <div class="search">
+        <input id="search" type="search" placeholder="Find a station" aria-label="Find a station" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div id="panel"></div>
+    </section>
+    <section id="alerts" aria-label="Alerts" hidden></section>
+  </div>
+  <section id="map" aria-label="Map of trains">
     <svg id="svg" aria-hidden="true"></svg>
-    <div class="views" role="group" aria-label="Map area">
-      <button type="button" data-view="near" aria-pressed="true">Near NoMa</button>
-      <button type="button" data-view="full" aria-pressed="false">Full line</button>
+    <div id="filters" role="group" aria-label="Lines on the map"></div>
+    <div class="zoom">
+      <button type="button" id="in" aria-label="Zoom in">+</button>
+      <button type="button" id="out" aria-label="Zoom out">−</button>
     </div>
   </section>
-  <section id="arrivals" aria-label="Next trains at NoMa">
-    <h2>Next at NoMa</h2>
-    <div class="row" id="east"></div>
-    <div class="row" id="west"></div>
-  </section>
 </main>
+<nav aria-label="Sections">
+  <a href="#" data-tab="trains">Trains</a>
+  <a href="#map" data-tab="map">Map</a>
+  <a href="#alerts" data-tab="alerts">Alerts</a>
+</nav>
 <dialog id="dialog">
   <form id="form" method="dialog">
     <h2>Add your WMATA key</h2>
@@ -47,6 +57,9 @@
     <button id="forget" type="button" hidden>Remove saved key</button>
   </form>
 </dialog>
-<script src="app.js"></script>
+<script src="data.js?v=2"></script>
+<script src="app.js?v=2"></script>
+<script src="map.js?v=2"></script>
+<script src="ui.js?v=2"></script>
 </body>
 </html>

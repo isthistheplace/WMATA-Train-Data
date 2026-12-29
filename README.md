@@ -8,7 +8,7 @@ Tracks DC Metro Red Line trains and tells you on Telegram where they are relativ
 | `notify.R` | Sends the notifications. Days, times and directions are at the top. |
 | `trains.R` | Prints where every Red Line train is now. |
 | `R/wmata.R` | WMATA API calls and location logic. |
-| `docs/` | The live map website, for GitHub Pages. |
+| `docs/` | The website: arrivals at every station, a live map of all six lines, alerts and favorites. |
 | `.github/workflows/notify.yml` | Runs `notify.R` on schedule. |
 
 ## Set up notifications
@@ -22,7 +22,7 @@ Tracks DC Metro Red Line trains and tells you on Telegram where they are relativ
 
 ## Set up the website
 
-The live map is at https://isthistheplace.github.io/WMATA-Train-Data/. GitHub Pages publishes it from the `main` branch, root folder. The site asks for your WMATA key, saves it in your browser and sends it only to WMATA. Add `?demo` to the address to see sample trains.
+The website is at https://isthistheplace.github.io/WMATA-Train-Data/. GitHub Pages publishes it from the `main` branch, root folder. The site asks for your WMATA key, saves it in your browser and sends it only to WMATA. Add `?demo` to the address to see sample trains.
 
 ## Run it yourself
 

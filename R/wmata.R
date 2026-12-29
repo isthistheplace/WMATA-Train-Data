@@ -110,12 +110,26 @@ describe_train <- function(train) {
   sprintf("%s, %d stop%s away", place, as.integer(stops), if (stops == 1) "" else "s")
 }
 
+# The station that a full or shortened name means, as its place on the line, or NA
+station_named <- function(names) {
+  letters_only <- function(x) gsub("[^a-z]", "", tolower(x))
+  known <- letters_only(STATIONS)
+  vapply(letters_only(names), function(w) {
+    if (is.na(w) || nchar(w) < 4) return(NA_integer_)
+    hit <- grep(paste0("^", paste(strsplit(w, "")[[1]], collapse = ".*")), known)
+    if (length(hit)) hit[1] else NA_integer_
+  }, integer(1), USE.NAMES = FALSE)
+}
+
 # Predicted arrivals at NoMa in one direction, soonest first ("BRD", "ARR", "4")
 arrivals_toward <- function(records, dir) {
   records <- Filter(function(r) identical(r$Line, "RD") &&
                       grepl("^(BRD|ARR|[0-9]+)$", if (is.null(r$Min)) "" else r$Min), records)
   if (!length(records)) return(character())
+  # The code is often missing, and names are shortened ("Shady Grv"). The platform
+  # side (Group) is the last resort: single tracking puts both directions on one side.
   end <- match(field(records, "DestinationCode"), names(STATIONS))
+  end <- ifelse(is.na(end), station_named(field(records, "DestinationName")), end)
   going <- ifelse(!is.na(end) & end != HOME, sign(end - HOME),
                   ifelse(field(records, "Group") %in% "1", TO_GLENMONT, TO_SHADY_GROVE))
   mins <- field(records, "Min")[going == dir]

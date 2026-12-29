@@ -1,105 +1,162 @@
 "use strict";
+// Data: WMATA calls, and the logic that works out where trains are.
 const API = "https://api.wmata.com/";
-const POSITIONS_MS = 10000, ARRIVALS_MS = 20000, STALE_MS = 45000, ROUTE_MS = 7 * 86400000;
-// code, name, latitude, longitude, label side near NoMa, label side on the full line ("" = no label)
-const STATIONS = [
-  ["A15", "Shady Grove", 39.1199, -77.1646, "", "r"], ["A14", "Rockville", 39.0843, -77.1461, "", "r"],
-  ["A13", "Twinbrook", 39.0624, -77.1210, "", "l"], ["A12", "North Bethesda", 39.0482, -77.1131, "", "l"],
-  ["A11", "Grosvenor-Strathmore", 39.0294, -77.1039, "", ""], ["A10", "Medical Center", 38.9999, -77.0971, "", "l"],
-  ["A09", "Bethesda", 38.9844, -77.0941, "", "l"], ["A08", "Friendship Heights", 38.9602, -77.0859, "", "l"],
-  ["A07", "Tenleytown-AU", 38.9479, -77.0797, "", ""], ["A06", "Van Ness-UDC", 38.9433, -77.0635, "r", ""],
-  ["A05", "Cleveland Park", 38.9347, -77.0582, "r", ""], ["A04", "Woodley Park", 38.9250, -77.0523, "r", ""],
-  ["A03", "Dupont Circle", 38.9096, -77.0434, "r", "l"], ["A02", "Farragut North", 38.9032, -77.0397, "l", ""],
-  ["A01", "Metro Center", 38.8983, -77.0281, "u", "d"], ["B01", "Gallery Place", 38.8983, -77.0219, "dl", ""],
-  ["B02", "Judiciary Square", 38.8961, -77.0166, "dr", ""], ["B03", "Union Station", 38.8978, -77.0074, "r", ""],
-  ["B35", "NoMa", 38.9070, -77.0031, "l", "r"], ["B04", "Rhode Island Ave", 38.9210, -76.9959, "l", ""],
-  ["B05", "Brookland-CUA", 38.9332, -76.9945, "l", ""], ["B06", "Fort Totten", 38.9518, -77.0022, "l", "r"],
-  ["B07", "Takoma", 38.9757, -77.0178, "", "r"], ["B08", "Silver Spring", 38.9938, -77.0313, "", "r"],
-  ["B09", "Forest Glen", 39.0154, -77.0430, "", "r"], ["B10", "Wheaton", 39.0382, -77.0508, "", "r"],
-  ["B11", "Glenmont", 39.0617, -77.0536, "", "r"],
-].map(([code, name, lat, lon, near, full]) => ({ code, name, lat, lon, near, full }));
-const INDEX = new Map(STATIONS.map((s, i) => [s.code, i]));
-const HOME = INDEX.get("B35"), LAST = STATIONS.length - 1;
-const BOUNDS = { near: [38.8935, 38.954, -77.060, -76.989], full: [38.893, 39.123, -77.168, -76.990] };
+const POSITIONS_MS = 10000, ARRIVALS_MS = 20000, ALERTS_MS = 90000, STALE_MS = 45000, ROUTE_MS = 7 * 86400000;
+
+const STATIONS = new Map(Object.entries(STATION_ROWS).map(([id, [name, short, lat, lon, more]]) =>
+  [id, { id, name, short, lat, lon, codes: [id, ...more], lines: Object.keys(LINES).filter(l => LINES[l].stops.includes(id)) }]));
+const HOME_OF = new Map([...STATIONS.values()].flatMap(s => s.codes.map(c => [c, s.id]))); // platform code -> station
+const stopIndex = (line, code) => LINES[line].stops.indexOf(HOME_OF.get(code) || "");
 
 const $ = id => document.getElementById(id);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode: lasts until the page closes */ } },
   remove(k) { try { localStorage.removeItem(k); } catch { /* nothing saved */ } },
+  json(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
 };
-let key = store.get("wmata-key") || "", demo = new URLSearchParams(location.search).has("demo");
-let view = "near", circuits = null, trains = [], arrivals = null, positionsAt = 0, arrivalsAt = 0, problem = "", session = 0;
-let timers = [];
+const state = {
+  key: store.get("wmata-key") || "", demo: new URLSearchParams(location.search).has("demo"),
+  circuits: null, trains: [], arrivals: null, alerts: null, alertsFailed: false,
+  positionsAt: 0, arrivalsAt: 0, problem: "", times: new Map(), outages: null,
+};
+const saved = store.json("favorites");
+const view = { tab: "trains", station: null, favorites: Array.isArray(saved) ? saved.filter(id => STATIONS.has(id)) : ["B35"], query: "", near: null, nearNote: "" };
+let session = 0, timers = [];
 
-// ---- Data ----
 class ApiError extends Error { constructor(status) { super("HTTP " + status); this.status = status; } }
 async function api(path) {
-  if (demo) return sample(path);
-  const r = await fetch(API + path, { headers: { api_key: key }, cache: "no-store", signal: AbortSignal.timeout(12000) });
+  if (state.demo) return sample(path);
+  const r = await fetch(API + path, { headers: { api_key: state.key }, cache: "no-store", signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw new ApiError(r.status);
   return r.json();
 }
-// Gives each track circuit a place on the line: 17.5 is halfway between stations 17 and 18.
+
+// ---- Train places ----
+// For each line, gives every track circuit a place: 17.5 is halfway between stops 17 and 18.
 function indexCircuits(routes) {
-  const map = {};
-  for (const route of routes.filter(r => r.LineCode === "RD")) {
+  const out = {};
+  for (const route of routes) {
+    if (!LINES[route.LineCode]) continue;
+    const map = out[route.LineCode] ||= {};
     const list = [...route.TrackCircuits].sort((a, b) => a.SeqNum - b.SeqNum);
-    const stops = list.map((c, i) => ({ i, at: INDEX.get(c.StationCode) })).filter(s => s.at !== undefined);
+    const stops = list.map((c, i) => ({ i, at: c.StationCode ? stopIndex(route.LineCode, c.StationCode) : -1 })).filter(s => s.at >= 0);
     if (stops.length < 2) continue;
     let k = 0;
     list.forEach((c, i) => {
       while (k < stops.length - 2 && i > stops[k + 1].i) k++;
       const a = stops[k], b = stops[k + 1], f = Math.min(1, Math.max(0, (i - a.i) / (b.i - a.i)));
-      map[c.CircuitId] = a.at + (b.at - a.at) * f;
+      map[c.CircuitId] = +(a.at + (b.at - a.at) * f).toFixed(3);
     });
   }
-  if (!Object.keys(map).length) throw new Error("No Red Line track data");
-  return map;
-}
-async function loadCircuits() {
-  if (circuits) return;
-  if (!demo) {
-    try {
-      const saved = JSON.parse(store.get("circuits") || "null");
-      if (saved && Date.now() - saved.at < ROUTE_MS) { circuits = saved.map; return; }
-    } catch { /* load it again */ }
-  }
-  const data = await api("TrainPositions/StandardRoutes?contentType=json");
-  circuits = indexCircuits(data.StandardRoutes || []);
-  if (!demo) store.set("circuits", JSON.stringify({ at: Date.now(), map: circuits }));
-}
-function readTrains(list) {
-  return list.filter(t => t.LineCode === "RD" && t.ServiceType === "Normal" && circuits[t.CircuitId] !== undefined).map(t => {
-    const at = circuits[t.CircuitId], end = INDEX.get(t.DestinationStationCode);
-    const dir = end !== undefined && Math.abs(end - at) > 0.5 ? Math.sign(end - at) : t.DirectionNum === 1 ? 1 : -1;
-    return { id: String(t.TrainId), at, dir, end };
-  });
-}
-function readArrivals(list) {
-  const out = { "1": [], "-1": [] };
-  for (const t of list) {
-    if (t.Line !== "RD" || !t.Min || t.Min === "---") continue;
-    const end = INDEX.get(t.DestinationCode);
-    const dir = end !== undefined && end !== HOME ? Math.sign(end - HOME) : t.Group === "1" ? 1 : -1;
-    out[dir].push({ min: t.Min, name: t.DestinationName || t.Destination || "" });
-  }
-  const order = m => m === "BRD" ? -2 : m === "ARR" ? -1 : Number(m);
-  for (const d of ["1", "-1"]) out[d].sort((a, b) => order(a.min) - order(b.min));
+  if (!Object.keys(out).length) throw new Error("No track data");
   return out;
 }
-// The closest train that has yet to leave NoMa and runs at least that far
-function nearest(dir) {
-  return trains.filter(t => t.dir === dir && (HOME - t.at) * dir > -0.04 && (t.end === undefined || (t.end - HOME) * dir >= 0))
-    .sort((a, b) => Math.abs(HOME - a.at) - Math.abs(HOME - b.at))[0];
+async function loadCircuits() {
+  if (state.circuits) return;
+  const saved = state.demo ? null : store.json("circuits2");
+  if (saved && Date.now() - saved.at < ROUTE_MS) { state.circuits = saved.map; return; }
+  const data = await api("TrainPositions/StandardRoutes?contentType=json");
+  state.circuits = indexCircuits(data.StandardRoutes || []);
+  if (!state.demo) { store.remove("circuits"); store.set("circuits2", JSON.stringify({ at: Date.now(), map: state.circuits })); }
 }
-const whereIs = t => {
-  const i = Math.round(t.at);
-  if (Math.abs(t.at - i) < 0.06) return "At " + STATIONS[i].name;
-  const from = t.dir > 0 ? Math.floor(t.at) : Math.ceil(t.at);
-  return "Between " + STATIONS[from].name + " and " + STATIONS[from + t.dir].name;
-};
+function readTrains(list) {
+  const out = [];
+  for (const t of list) {
+    if (!LINES[t.LineCode] || t.ServiceType !== "Normal") continue;
+    // A train off its usual route is drawn on another line that uses the same track
+    const on = [t.LineCode, ...Object.keys(LINES)].find(l => state.circuits[l]?.[t.CircuitId] !== undefined);
+    if (!on) continue;
+    const at = state.circuits[on][t.CircuitId], end = t.DestinationStationCode ? stopIndex(on, t.DestinationStationCode) : -1;
+    const dir = end >= 0 && Math.abs(end - at) > 0.5 ? Math.sign(end - at) : t.DirectionNum === 1 ? 1 : -1;
+    out.push({ id: String(t.TrainId), line: t.LineCode, on, at, dir, end });
+  }
+  return out;
+}
+// The closest train that has yet to leave the station and runs at least that far
+function nearest(id, dir, lines) {
+  let best = null, gap = Infinity;
+  for (const t of state.trains) {
+    if (t.dir !== dir || !lines.includes(t.line)) continue;
+    const here = LINES[t.on].stops.indexOf(id), g = (here - t.at) * dir;
+    if (here < 0 || g <= -0.04 || g >= gap || (t.end >= 0 && (t.end - here) * dir < 0)) continue;
+    best = t; gap = g;
+  }
+  return best && { ...best, stops: Math.ceil(gap - 0.06) };
+}
+function whereIs(t) {
+  const name = i => STATIONS.get(LINES[t.on].stops[i]).short, i = Math.round(t.at);
+  const place = Math.abs(t.at - i) < 0.06 ? "at " + name(i)
+    : (from => "between " + name(from) + " and " + name(from + t.dir))(t.dir > 0 ? Math.floor(t.at) : Math.ceil(t.at));
+  return t.stops > 0 ? `${place}, ${t.stops} stop${t.stops === 1 ? "" : "s"} away` : place;
+}
 
+// ---- Arrivals ----
+// WMATA shortens names ("Shady Grv", "NewCrlton") and often leaves the code out. Finds the station meant.
+const letters = s => s.toLowerCase().replace(/[^a-z]/g, "");
+function within(small, big) { let i = 0; for (const c of big) if (c === small[i]) i++; return i === small.length; }
+const known = new Map();
+function destination(line, name) {
+  const k = line + name;
+  if (known.has(k)) return known.get(k);
+  const w = letters(name), hits = w.length < 4 ? [] : LINES[line].stops.map(id => STATIONS.get(id)).filter(s => within(w, letters(s.name)));
+  const hit = hits.find(s => letters(s.name)[0] === w[0]) || (hits.length === 1 ? hits[0] : null);
+  known.set(k, hit ? hit.id : null);
+  return known.get(k);
+}
+const order = m => m === "BRD" ? -2 : m === "ARR" ? -1 : Number(m);
+// station -> groups of trains going the same way. The platform side (Group) can't tell: when
+// trains single track, one side serves both directions.
+function readArrivals(list) {
+  const out = new Map();
+  for (const t of list) {
+    const id = HOME_OF.get(t.LocationCode);
+    if (!id || !LINES[t.Line] || !/^(BRD|ARR|\d+)$/.test(t.Min || "")) continue;
+    const name = t.DestinationName || t.Destination || "", end = HOME_OF.get(t.DestinationCode) || destination(t.Line, name);
+    const a = LINES[t.Line].stops.indexOf(id), b = end ? LINES[t.Line].stops.indexOf(end) : -1;
+    if (end === id) continue; // ends here
+    const dir = a >= 0 && b >= 0 ? Math.sign(b - a) : t.Group === "1" ? 1 : -1;
+    const groups = out.get(id) || out.set(id, new Map()).get(id), k = t.LocationCode + (dir > 0 ? "1" : "2");
+    const g = groups.get(k) || groups.set(k, { key: k, dir, trains: [] }).get(k);
+    g.trains.push({ line: t.Line, min: t.Min, cars: /^\d$/.test(t.Car || "") ? t.Car : "", to: end ? STATIONS.get(end).short : name || "Unknown" });
+  }
+  for (const [id, groups] of out) out.set(id, [...groups.values()].sort((a, b) => a.key < b.key ? -1 : 1).map(g => {
+    g.trains.sort((a, b) => order(a.min) - order(b.min));
+    g.to = [...new Set(g.trains.map(t => t.to))].slice(0, 3); g.lines = [...new Set(g.trains.map(t => t.line))];
+    return g;
+  }));
+  return out;
+}
+const readAlerts = list => list.map(i => ({
+  lines: String(i.LinesAffected || "").split(/[;\s]+/).filter(l => LINES[l]), text: String(i.Description || "").trim(), at: Date.parse(i.DateUpdated),
+})).filter(i => i.text);
+
+// ---- Station details ----
+const SERVICE_DAY = () => new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "America/New_York" }).format(Date.now() - 3 * 3600000);
+async function loadStation(id) {
+  const mine = session, s = STATIONS.get(id), day = SERVICE_DAY();
+  if (!state.key && !state.demo) return;
+  const jobs = [];
+  if (!state.times.has(id + day)) jobs.push((async () => {
+    const all = await Promise.all(s.codes.map(c => api("Rail.svc/json/jStationTimes?StationCode=" + c)));
+    const first = {}, last = {};
+    for (const st of all.flatMap(d => d.StationTimes || [])) {
+      for (const t of st[day]?.FirstTrains || []) first[t.DestinationStation] = t.Time;
+      for (const t of st[day]?.LastTrains || []) last[t.DestinationStation] = t.Time;
+    }
+    const rows = [...new Set([...Object.keys(first), ...Object.keys(last)])].filter(c => HOME_OF.has(c))
+      .map(c => ({ to: STATIONS.get(HOME_OF.get(c)).short, first: first[c], last: last[c] }));
+    if (mine === session) state.times.set(id + day, rows);
+  })());
+  if (!state.outages || Date.now() - state.outages.at > 600000) jobs.push((async () => {
+    const d = await api("Incidents.svc/json/ElevatorIncidents");
+    if (mine === session) state.outages = { at: Date.now(), list: d.ElevatorIncidents || [] };
+  })());
+  await Promise.allSettled(jobs);
+  if (jobs.length && mine === session) paint();
+}
+
+// ---- Polling ----
 function explain(e) {
   if (e.status === 401 || e.status === 403) return "WMATA rejected this key";
   if (e.status === 429) return "Too many requests, retrying";
@@ -107,158 +164,77 @@ function explain(e) {
   return navigator.onLine === false ? "You’re offline" : "Can’t reach WMATA";
 }
 async function run(task, mine) {
-  try { await task(); if (mine === session) problem = ""; }
+  try { await task(); if (mine === session) state.problem = ""; }
   catch (e) {
     if (mine !== session) return;
-    problem = explain(e);
-    if (e.status === 401 || e.status === 403) { stop(); openDialog(problem + ". Check it and try again."); }
+    state.problem = explain(e);
+    if (e.status === 401 || e.status === 403) { stop(); openDialog(state.problem + ". Check it and try again."); }
   }
-  if (mine === session) paint();
+  paint();
 }
 const loadPositions = mine => run(async () => {
   await loadCircuits();
   const data = await api("TrainPositions/TrainPositions?contentType=json");
   if (mine !== session) return;
-  trains = readTrains(data.TrainPositions || []); positionsAt = Date.now();
+  state.trains = readTrains(data.TrainPositions || []); state.positionsAt = Date.now();
 }, mine);
 const loadArrivals = mine => run(async () => {
-  const data = await api("StationPrediction.svc/json/GetPrediction/B35");
+  const data = await api("StationPrediction.svc/json/GetPrediction/All");
   if (mine !== session) return;
-  arrivals = readArrivals(data.Trains || []); arrivalsAt = Date.now();
+  state.arrivals = readArrivals(data.Trains || []); state.arrivalsAt = Date.now();
 }, mine);
+async function loadAlerts(mine) {
+  let list = null;
+  try { list = readAlerts((await api("Incidents.svc/json/Incidents")).Incidents || []); } catch { /* shown in Alerts */ }
+  if (mine !== session) return;
+  state.alertsFailed = !list; if (list) state.alerts = list;
+  paint();
+}
 function stop() { timers.forEach(clearInterval); timers = []; session++; }
 function start() {
   stop();
-  if (document.hidden || (!key && !demo)) return;
+  if (document.hidden || (!state.key && !state.demo)) return;
   const mine = session;
-  loadPositions(mine); loadArrivals(mine);
-  timers = [setInterval(() => loadPositions(mine), POSITIONS_MS), setInterval(() => loadArrivals(mine), ARRIVALS_MS), setInterval(paintStatus, 1000)];
+  loadPositions(mine); loadArrivals(mine); loadAlerts(mine);
+  timers = [setInterval(() => loadPositions(mine), POSITIONS_MS), setInterval(() => loadArrivals(mine), ARRIVALS_MS),
+    setInterval(() => loadAlerts(mine), ALERTS_MS), setInterval(paintStatus, 1000)];
+  if (view.station) loadStation(view.station);
 }
-function reset() { trains = []; arrivals = null; circuits = null; positionsAt = arrivalsAt = 0; problem = ""; shown.forEach(s => s.g.remove()); shown.clear(); }
-
-// ---- Map ----
-const NS = "http://www.w3.org/2000/svg";
-const el = (name, attrs, parent) => { const n = document.createElementNS(NS, name); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.append(n); return n; };
-let points = [], layer = null, zoom = 1;
-const shown = new Map(); // train id -> { g, at, dir }
-function drawMap() {
-  const svg = $("svg"), W = svg.clientWidth, H = svg.clientHeight;
-  if (!W || !H) return;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const [south, north, west, east] = BOUNDS[view], kx = Math.cos(38.95 * Math.PI / 180);
-  const top = 64, bottom = 34, side = 28, w = (east - west) * kx, h = north - south;
-  const s = Math.min((W - 2 * side) / w, (H - top - bottom) / h);
-  const x0 = (W - w * s) / 2, y0 = top + (H - top - bottom - h * s) / 2;
-  points = STATIONS.map(p => [x0 + (p.lon - west) * kx * s, y0 + (north - p.lat) * s]);
-  zoom = view === "near" ? 1 : 0.72;
-  svg.replaceChildren();
-  el("polyline", { class: "track", points: points.map(p => p.join()).join(" "), "stroke-width": view === "near" ? 8 : 5 }, svg);
-  STATIONS.forEach((st, i) => {
-    const [x, y] = points[i], home = i === HOME;
-    el("circle", { class: home ? "stop home" : "stop", cx: x, cy: y, r: (home ? 7 : 4.5) * (home ? 1 : zoom) }, svg);
-    const pos = st[view];
-    if (!pos) return;
-    const gap = view === "near" ? 20 : 14;
-    const [dx, dy, anchor] = { r: [gap, 5, "start"], l: [-gap, 5, "end"], u: [8, -20, "middle"], d: [0, 26, "middle"], dl: [4, 30, "end"], dr: [-2, 30, "start"] }[pos];
-    el("text", { class: home ? "name main" : "name", x: x + dx, y: y + dy, "text-anchor": anchor }, svg).textContent = st.name;
-  });
-  layer = el("g", {}, svg);
-  shown.forEach(s => { layer.append(s.g); place(s); });
+function reset() {
+  Object.assign(state, { trains: [], arrivals: null, alerts: null, alertsFailed: false, circuits: null, positionsAt: 0, arrivalsAt: 0, problem: "", outages: null });
+  state.times.clear();
 }
-function place(s) {
-  const i = Math.min(LAST - 1, Math.max(0, Math.floor(s.at))), f = s.at - i, a = points[i], b = points[i + 1];
-  if (!a) return;
-  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) + (s.dir < 0 ? Math.PI : 0), off = 8 * zoom; // each direction keeps to its right
-  const x = a[0] + (b[0] - a[0]) * f - Math.sin(angle) * off, y = a[1] + (b[1] - a[1]) * f + Math.cos(angle) * off;
-  s.g.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(angle * 180 / Math.PI).toFixed(1)}) scale(${zoom})`);
-}
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-function paintTrains() {
-  if (!layer) return;
-  const next = new Set([nearest(1), nearest(-1)].filter(Boolean).map(t => t.id)), ids = new Set(trains.map(t => t.id));
-  shown.forEach((s, id) => { if (!ids.has(id)) { cancelAnimationFrame(s.frame); s.g.remove(); shown.delete(id); } });
-  for (const t of trains) {
-    let s = shown.get(t.id);
-    if (!s) {
-      const g = el("g", {}, layer);
-      el("rect", { x: -13, y: -7, width: 26, height: 14, rx: 6 }, g); el("path", { d: "M1 -3 L4.5 0 L1 3" }, g);
-      s = { g, at: t.at, to: t.at, dir: t.dir }; shown.set(t.id, s);
-    }
-    s.g.setAttribute("class", next.has(t.id) ? "train next" : "train");
-    if (next.has(t.id)) layer.append(s.g);
-    s.dir = t.dir;
-    if (s.to === t.at) { place(s); continue; }
-    cancelAnimationFrame(s.frame); s.to = t.at;
-    if (calm.matches || Math.abs(t.at - s.at) > 1.5) { s.at = t.at; place(s); continue; }
-    const from = s.at, began = performance.now();
-    const step = now => {
-      const p = Math.min(1, Math.max(0, (now - began) / 2500)), e = p * p * (3 - 2 * p);
-      s.at = from + (t.at - from) * e; place(s);
-      if (p < 1) s.frame = requestAnimationFrame(step);
-    };
-    s.frame = requestAnimationFrame(step);
-  }
-}
-
-// ---- Words ----
-const say = m => m === "BRD" ? "Boarding" : m === "ARR" ? "Arriving" : m + " min";
-function paintRow(id, dir, fallback) {
-  const list = arrivals ? arrivals[dir] : [], first = list[0], t = nearest(dir);
-  const part = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; return d; };
-  const later = list.slice(1, 3).map(a => a.min).filter(m => /^\d+$/.test(m));
-  $(id).replaceChildren(
-    part("dest", "To " + (first && first.name || fallback)),
-    part("time", first ? say(first.min) : "–"),
-    part("where", t ? "Nearest train: " + whereIs(t).replace(/^./, c => c.toLowerCase()) : positionsAt ? "No train on its way yet" : "Finding trains"),
-    part("then", later.length ? "then " + later.join(", ") + " min" : first || !arrivals ? "" : "No times listed"));
-}
-function paintStatus() {
-  const s = $("status"), oldest = Math.min(positionsAt, arrivalsAt), age = Date.now() - oldest, stale = oldest > 0 && age > STALE_MS;
-  document.body.classList.toggle("stale", stale);
-  s.classList.toggle("warn", stale || !!problem || demo);
-  const text = demo ? "Sample trains, not real" : problem ? problem : !key ? "Add a key to start" : !oldest ? "Loading"
-    : stale ? "Last updated " + new Date(oldest).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Live";
-  if (s.textContent !== text) s.textContent = text;
-}
-function paint() { paintTrains(); paintRow("east", 1, "Glenmont"); paintRow("west", -1, "Shady Grove"); paintStatus(); }
 
 // ---- Sample data, in WMATA's shape, so that it takes the same path as the real thing ----
-const PER = 12; // circuits between two stations
-function sample(path) {
-  const id = (track, n) => track * 1000 + n;
-  if (path.includes("StandardRoutes")) return { StandardRoutes: [1, 2].map(track => ({ LineCode: "RD", TrackNum: track,
-    TrackCircuits: Array.from({ length: LAST * PER + 1 }, (_, n) => ({ SeqNum: n, CircuitId: id(track, n), StationCode: n % PER ? null : STATIONS[n / PER].code })) })) };
-  const total = LAST * PER, now = Date.now() / 12000, gap = 44, list = [];
-  for (let k = 0; k * gap < total; k++) for (const dir of [1, 2]) {
-    const n = Math.floor((now + k * gap + dir * 17) % (Math.ceil(total / gap) * gap));
-    if (n <= total) list.push({ TrainId: `${dir}-${k}`, LineCode: "RD", ServiceType: "Normal", DirectionNum: dir, CircuitId: id(dir, dir === 1 ? n : total - n), DestinationStationCode: dir === 1 ? "B11" : "A15", n: dir === 1 ? n : total - n });
+const PER = 12; // circuits between two stops
+const PLATFORM = { A01: ["OR SV BL", "C01"], B01: ["YL GR", "F01"], B06: ["YL GR", "E06"], D03: ["YL GR", "F03"] }; // transfer stations
+const NUM = Object.fromEntries(Object.keys(LINES).map((l, i) => [l, (i + 1) * 10000]));
+function sampleTrains() {
+  const now = Date.now() / 12000, list = [];
+  for (const line in LINES) {
+    const stops = LINES[line].stops, total = (stops.length - 1) * PER, gap = line === "RD" ? 44 : 70, loop = Math.ceil(total / gap) * gap;
+    for (let k = 0; k * gap < loop; k++) for (const dir of [1, 2]) {
+      const n = Math.floor((now + k * gap + dir * 17 + NUM[line] / 700) % loop);
+      if (n <= total) list.push({ TrainId: line + dir + k, LineCode: line, ServiceType: "Normal", DirectionNum: dir, n: dir === 1 ? n : total - n,
+        CircuitId: NUM[line] + dir * 1000 + (dir === 1 ? n : total - n), DestinationStationCode: dir === 1 ? stops.at(-1) : stops[0] });
+    }
   }
-  if (path.includes("TrainPositions/TrainPositions")) return { TrainPositions: list };
-  return { Trains: list.map(t => ({ t, away: (HOME * PER - t.n) * (t.DirectionNum === 1 ? 1 : -1) })).filter(x => x.away >= 0).sort((a, b) => a.away - b.away)
-    .map(({ t, away }) => ({ Line: "RD", Group: String(t.DirectionNum), DestinationCode: t.DestinationStationCode, DestinationName: t.DirectionNum === 1 ? "Glenmont" : "Shady Grove", Min: away === 0 ? "BRD" : away < 5 ? "ARR" : String(Math.round(away / 5)) })) };
+  return list;
 }
-
-// ---- Controls ----
-function openDialog(message = "") {
-  $("error").textContent = message; $("key").value = ""; $("forget").hidden = !key;
-  if (!$("dialog").open) $("dialog").showModal();
+function sample(path) {
+  if (path.includes("StandardRoutes")) return { StandardRoutes: Object.keys(LINES).flatMap(line => [1, 2].map(track => ({ LineCode: line, TrackNum: track,
+    TrackCircuits: Array.from({ length: (LINES[line].stops.length - 1) * PER + 1 }, (_, n) => ({ SeqNum: n, CircuitId: NUM[line] + track * 1000 + n, StationCode: n % PER ? null : LINES[line].stops[n / PER] })) }))) };
+  if (path.includes("TrainPositions/TrainPositions")) return { TrainPositions: sampleTrains() };
+  if (path.includes("GetPrediction")) return { Trains: sampleTrains().flatMap(t => LINES[t.LineCode].stops.map((id, i) => {
+    const away = (i * PER - t.n) * (t.DirectionNum === 1 ? 1 : -1);
+    return away < 0 ? null : { Line: t.LineCode, Car: "8", LocationCode: PLATFORM[id]?.[0].includes(t.LineCode) ? PLATFORM[id][1] : id, Group: String(t.DirectionNum), DestinationCode: t.DestinationStationCode,
+      DestinationName: STATIONS.get(t.DestinationStationCode).name, Min: away === 0 ? "BRD" : away < 5 ? "ARR" : String(Math.round(away / 5)) };
+  }).filter(Boolean)) };
+  if (path.includes("ElevatorIncidents")) return { ElevatorIncidents: [{ UnitType: "ELEVATOR", StationCode: "B35", LocationDescription: "Sample: elevator between street and mezzanine", EstimatedReturnToService: "2030-01-01T23:59:59" }] };
+  if (path.includes("Incidents")) return { Incidents: [{ LinesAffected: "RD;", Description: "Sample alert: trains are single tracking between two stations. Expect delays.", DateUpdated: new Date().toISOString() }] };
+  const id = path.slice(-3), day = { FirstTrains: [], LastTrains: [] };
+  for (const l of STATIONS.get(HOME_OF.get(id)).lines) for (const e of [LINES[l].stops[0], LINES[l].stops.at(-1)]) if (e !== id) {
+    day.FirstTrains.push({ Time: "05:15", DestinationStation: e }); day.LastTrains.push({ Time: "00:10", DestinationStation: e });
+  }
+  return { StationTimes: [Object.fromEntries("Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split(" ").map(d => [d, day]))] };
 }
-$("settings").addEventListener("click", () => openDialog());
-$("form").addEventListener("submit", e => {
-  e.preventDefault();
-  const value = $("key").value.trim();
-  if (!/^[\w-]{16,128}$/.test(value)) { $("error").textContent = "That doesn’t look like a WMATA key."; return; }
-  stop(); reset(); key = value; demo = false; store.set("wmata-key", key);
-  $("dialog").close(); paint(); start();
-});
-$("demo").addEventListener("click", () => { stop(); reset(); demo = true; $("dialog").close(); start(); });
-$("forget").addEventListener("click", () => { stop(); reset(); key = ""; demo = false; store.remove("wmata-key"); store.remove("circuits"); paint(); openDialog("Key removed."); });
-document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
-  view = b.dataset.view;
-  document.querySelectorAll("[data-view]").forEach(o => o.setAttribute("aria-pressed", String(o === b)));
-  drawMap(); paintTrains();
-}));
-document.addEventListener("visibilitychange", () => document.hidden ? stop() : start());
-new ResizeObserver(() => { drawMap(); paintTrains(); }).observe($("map"));
-drawMap(); paint();
-if (key || demo) start(); else openDialog();

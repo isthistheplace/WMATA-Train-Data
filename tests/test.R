@@ -42,6 +42,13 @@ stopifnot(say_arrivals(arrivals_toward(due, TO_GLENMONT)) == "arriving, then 12 
           say_arrivals(arrivals_toward(due, TO_SHADY_GROVE)) == "4 min",
           say_arrivals(arrivals_toward(list(), 1)) == "no times listed")
 
+# Single tracking: no codes, and both directions on one platform side
+single <- list(list(Line = "RD", Min = "3", DestinationName = "Shady Grv", Group = "1"),
+               list(Line = "RD", Min = "5", DestinationName = "Glenmont", Group = "1"),
+               list(Line = "RD", Min = "9", DestinationName = "Train", Group = "2"))
+stopifnot(arrivals_toward(single, TO_GLENMONT) == "5",
+          identical(arrivals_toward(single, TO_SHADY_GROVE), c("3", "9")))
+
 # 8:15 in New York is 13:15 UTC in winter and 12:15 UTC in summer
 utc <- function(x) as.POSIXct(x, tz = "UTC")
 stopifnot(commute_window(utc("2026-12-29 12:00"))$start == utc("2026-12-29 13:15"),
