@@ -124,14 +124,15 @@ def stop_time(update):
     return (update.departure.time or update.arrival.time) or None
 
 
-def subway_arrivals(feeds, ids, names, target, want, now):
+def subway_arrivals(feeds, ids, names, routes, target, want, now):
     """want is 'N', 'S' or ''; target is a set of parent ids the train must reach later."""
     positions = {}
     for feed in feeds:
         for e in feed.entity:
             if e.HasField("vehicle") and e.vehicle.stop_id:
                 verb = {0: "arriving at", 1: "at", 2: "heading to"}[e.vehicle.current_status]
-                positions[e.vehicle.trip.trip_id] = f"{verb} {names.get(e.vehicle.stop_id[:-1], e.vehicle.stop_id)}"
+                at = e.vehicle.stop_id[:-1]
+                positions[e.vehicle.trip.trip_id] = (at, f"{verb} {names.get(at, at)}")
     found = []
     for feed in feeds:
         for e in feed.entity:
@@ -148,8 +149,10 @@ def subway_arrivals(feeds, ids, names, target, want, now):
                 if not later or (target and not target & set(later)):
                     continue
                 way = {"N": "uptown", "S": "downtown"}.get(side, side)
-                where = positions.get(tu.trip.trip_id, "no position reported yet")
-                found.append((t, f"  {when_text(t, now)}: {tu.trip.route_id} to {names.get(later[-1], later[-1])}"
+                at, where = positions.get(tu.trip.trip_id, ("", "no position reported yet"))
+                if at not in ids and at in later:
+                    continue  # already past this station
+                found.append((t, f"  {when_text(t, now)}: {routes.get(tu.trip.route_id, tu.trip.route_id)} to {names.get(later[-1], later[-1])}"
                                  f" ({way}), {where}"))
                 break
     return [text for _, text in sorted(found)[:10]]
@@ -229,7 +232,7 @@ def text_of(field):
     return " ".join((en[0] if en else "").split())
 
 
-def alert_lines(payload, my_routes, ids, now):
+def alert_lines(payload, my_routes, routes_by_id, ids, now):
     rows = []
     for e in payload.get("entity", []):
         a = e.get("alert", {})
@@ -237,11 +240,11 @@ def alert_lines(payload, my_routes, ids, now):
         if not any(int(p.get("start", 0)) <= now.timestamp() <= int(p.get("end") or 1e12) for p in periods):
             continue
         informed = a.get("informed_entity", [])
-        routes = sorted({i["route_id"] for i in informed if i.get("route_id")})
+        routes = {i["route_id"] for i in informed if i.get("route_id")}
         here = any(str(i.get("stop_id", ""))[:3] in ids or i.get("stop_id") in ids for i in informed)
-        if not here and not set(routes) & my_routes:
+        if not here and not routes & my_routes:
             continue
-        rows.append((not here, f"  [{'THIS STATION' if here else 'your lines'}: {', '.join(routes) or '-'}] "
+        rows.append((not here, f"  [{'THIS STATION' if here else 'your lines'}: {', '.join(sorted(routes_by_id.get(r, r) for r in routes)) or '-'}] "
                                f"{text_of(a.get('header_text'))}"))
     return [text for _, text in sorted(rows)[:8]]
 
@@ -268,6 +271,7 @@ def report(system, query, toward="", line="", get=fetch, parse=parse_feed, now=N
         label, target = find_station(static, system, toward, lines, many=True)
         target = target - ids
 
+    routes = {r["route_id"]: r.get("route_short_name") or r.get("route_long_name") for r in static.rows("routes.txt")}
     mine = set().union(*(lines.get(i, set()) for i in ids))
     out = [f"{name} ({cfg['name']}: {', '.join(sorted(mine))})" + (f", toward {label}" if label else ""),
            "As of " + now.strftime("%a %b %d, %-I:%M:%S %p %Z")]
@@ -297,7 +301,7 @@ def report(system, query, toward="", line="", get=fetch, parse=parse_feed, now=N
 
     if system == "subway":
         section("ARRIVALS (MTA live predictions)",
-                lambda: subway_arrivals(live_feeds(), ids, names, target, want, now))
+                lambda: subway_arrivals(live_feeds(), ids, names, routes, target, want, now))
     else:
         def trains():
             try:
@@ -309,9 +313,8 @@ def report(system, query, toward="", line="", get=fetch, parse=parse_feed, now=N
         section("DEPARTURES, next 3 hours", trains)
 
     def alerts():
-        routes = {r["route_id"] for r in static.rows("routes.txt")
-                  if (r.get("route_short_name") or r.get("route_long_name")) in mine}
-        return alert_lines(json.loads(get(BASE + cfg["alerts"])), routes, ids, now)
+        my_routes = {i for i, name in routes.items() if name in mine}
+        return alert_lines(json.loads(get(BASE + cfg["alerts"])), my_routes, routes, ids, now)
 
     section("SERVICE ALERTS", alerts)
     return "\n".join(out)

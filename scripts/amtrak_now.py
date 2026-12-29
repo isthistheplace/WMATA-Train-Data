@@ -44,15 +44,22 @@ def parse(stamp):
 
 
 def times(stop):
-    """(scheduled, expected) for a stop, departure first."""
+    """(scheduled, expected) departure for a stop, or arrival at the end of the line."""
     planned = parse(stop.get("schDep") or stop.get("schArr"))
-    return planned, parse(stop.get("dep") or stop.get("arr")) or planned
+    if stop.get("dep"):
+        return planned, parse(stop["dep"])
+    arrives = parse(stop.get("arr"))
+    if not stop.get("schDep"):
+        return planned, arrives or planned
+    # An early arrival does not mean an early departure.
+    return planned, max(arrives, planned) if arrives and planned else planned
 
 
 def describe(planned, actual):
     late = int((actual - planned).total_seconds() // 60)
     state = "on time" if -2 < late < 2 else f"{abs(late)} min {'late' if late > 0 else 'early'}"
-    return f"{actual:%a %-I:%M %p} local, {state}"
+    was = "" if state == "on time" else f" (scheduled {planned:%-I:%M %p})"
+    return f"{actual:%a %-I:%M %p} local, {state}{was}"
 
 
 def messages(train):
