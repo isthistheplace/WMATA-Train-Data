@@ -1,6 +1,6 @@
 # Sends phone notifications about Red Line trains near NoMa.
 #   Rscript notify.R         wait for the commute window, then update until it ends
-#   Rscript notify.R --now   print one update right away, and send it if NTFY_TOPIC is set
+#   Rscript notify.R --now   print one update right away, and send it if Telegram is set up
 source("R/wmata.R")
 
 # ---- Change these to suit your commute ----
@@ -10,7 +10,6 @@ END <- "09:00"
 EVERY_MINUTES <- 5
 DIRECTIONS <- c("Glenmont" = TO_GLENMONT, "Shady Grove" = TO_SHADY_GROVE)  # keep one or both
 TIME_ZONE <- "America/New_York"
-SITE <- "https://isthistheplace.github.io/WMATA-Train-Data/"
 # --------------------------------------------
 
 commute_window <- function(now) {
@@ -33,27 +32,31 @@ build_message <- function(circuits) {
   list(title = "Red Line at NoMa", body = paste(lines, collapse = "\n\n"))
 }
 
-send_push <- function(message, topic = Sys.getenv("NTFY_TOPIC")) {
-  request("https://ntfy.sh") |>
-    req_body_json(list(topic = topic, title = message$title, message = message$body,
-                       tags = list("metro"), click = SITE)) |>
+# Sends the message from your Telegram bot to your chat with it
+send_push <- function(message) {
+  token <- trimws(Sys.getenv("TELEGRAM_BOT_TOKEN"))
+  request("https://api.telegram.org") |>
+    req_url_path(paste0("/bot", token, "/sendMessage")) |>
+    req_body_json(list(chat_id = trimws(Sys.getenv("TELEGRAM_CHAT_ID")),
+                       text = paste0(message$title, "\n\n", message$body))) |>
+    req_error(body = function(resp) resp_body_json(resp, check_type = FALSE)$description) |>
     req_timeout(15) |>
     req_perform()
   invisible()
 }
 
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
-  has_topic <- nzchar(Sys.getenv("NTFY_TOPIC"))
+  has_telegram <- all(nzchar(Sys.getenv(c("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"))))
   if (!nzchar(Sys.getenv("WMATA_API_KEY"))) stop("WMATA_API_KEY is not set. See the README.", call. = FALSE)
 
   if ("--now" %in% args) {
     update <- build_message(circuit_index(fetch_routes()))
     cat(update$title, "\n\n", update$body, "\n\n", sep = "")
-    if (has_topic) send_push(update)
-    message(if (has_topic) "Sent one update." else "NTFY_TOPIC is not set, so nothing was sent.")
+    if (has_telegram) send_push(update)
+    message(if (has_telegram) "Sent one update." else "The Telegram secrets are not set, so nothing was sent.")
     return(invisible())
   }
-  if (!has_topic) stop("NTFY_TOPIC is not set. See the README.", call. = FALSE)
+  if (!has_telegram) stop("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be set. See the README.", call. = FALSE)
 
   window <- commute_window(Sys.time())
   if (!window$commute_day || Sys.time() >= window$end) {

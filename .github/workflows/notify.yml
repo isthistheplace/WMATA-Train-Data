@@ -33,5 +33,6 @@ jobs:
       - name: Send updates
         env:
           WMATA_API_KEY: ${{ secrets.WMATA_API_KEY }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: Rscript notify.R ${{ github.event_name == 'workflow_dispatch' && '--now' || '' }}

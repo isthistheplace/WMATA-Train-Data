@@ -14,9 +14,11 @@ Tracks DC Metro Red Line trains and sends phone notifications about where they a
 ## Set up notifications
 
 1. Get a free [WMATA API key](https://developer.wmata.com/signup).
-2. Install the [ntfy](https://ntfy.sh) app and subscribe to a topic with a long, random name. Anyone who knows the name can read it.
-3. In this repository, go to **Settings > Secrets and variables > Actions** and add `WMATA_API_KEY` and `NTFY_TOPIC`.
-4. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test. Without `NTFY_TOPIC`, the update only shows in the run's log.
+2. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot` and follow the steps. It gives you a bot token. Keep it secret.
+3. Open your new bot and tap **Start**. Bots can't message you until you do.
+4. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser, with your token in place of `<TOKEN>`. Your chat ID is the number after `"chat":{"id":`.
+5. In this repository, go to **Settings > Secrets and variables > Actions** and add `WMATA_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+6. Go to **Actions > Red Line notifications > Run workflow** to send yourself a test. Without the Telegram secrets, the update only shows in the run's log.
 
 ## Set up the website
 
@@ -24,7 +26,7 @@ Go to **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/d
 
 ## Run it yourself
 
-Put `WMATA_API_KEY=...` and `NTFY_TOPIC=...` in `~/.Renviron`, or in Codespaces secrets, and restart R. Never commit them.
+Put `WMATA_API_KEY=...`, `TELEGRAM_BOT_TOKEN=...` and `TELEGRAM_CHAT_ID=...` in `~/.Renviron`, or in Codespaces secrets, and restart R. Never commit them.
 
     Rscript trains.R
     Rscript notify.R --now
