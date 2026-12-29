@@ -1,0 +1,37 @@
+name: Metro now
+
+# One-off lookup of live Metro data. The answer is printed in the run's log.
+run-name: Metro now ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      station:
+        description: "Station name or code"
+        default: NoMa
+      toward:
+        description: "Any station in your direction (blank for both)"
+        required: false
+        default: ""
+      request_id:
+        description: "Label used to find this run"
+        required: false
+        default: ""
+  push: # TEMPORARY: tests this branch before it is merged
+    branches: [claude/metro-now]
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look up
+        env:
+          WMATA_API_KEY: ${{ secrets.WMATA_API_KEY }}
+          STATION: ${{ inputs.station || 'NoMa' }}
+          TOWARD: ${{ github.event_name == 'push' && 'Metro Center' || inputs.toward }}
+        run: python3 scripts/metro_now.py "$STATION" "$TOWARD"
